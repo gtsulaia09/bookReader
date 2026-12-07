@@ -1,8 +1,23 @@
-# BookReader — AI Book Reader & Audiobook Studio
+<div align="center">
 
-A local-first macOS app that turns English books into Russian audiobooks:
+# 📚 BookReader
 
-**import → read → translate (local LLM) → review → narrate (local TTS) → MP3/M4A/M4B → MP4 → private YouTube upload**
+**AI book reader and audiobook studio: turn English books into Russian audiobooks, entirely on your Mac.**
+
+![Python](https://img.shields.io/badge/Python-3.12+-3776ab?logo=python&logoColor=white)
+![FastAPI](https://img.shields.io/badge/FastAPI-local%20API-009688?logo=fastapi&logoColor=white)
+![Ollama](https://img.shields.io/badge/Ollama-local%20LLM-000000?logo=ollama&logoColor=white)
+![FFmpeg](https://img.shields.io/badge/FFmpeg-MP3%20%C2%B7%20M4B%20%C2%B7%20MP4-007808?logo=ffmpeg&logoColor=white)
+![macOS](https://img.shields.io/badge/macOS-Apple%20Silicon-000000?logo=apple&logoColor=white)
+![Private](https://img.shields.io/badge/no%20paid%20APIs-100%25%20local-22c55e)
+
+[What it does](#what-it-does) · [Install](#install) · [Run](#run) · [First book](#a-first-book-in-five-minutes) · [Website import](#website-import) · [YouTube](#youtube-setup-one-time-free)
+
+</div>
+
+```text
+import → read → translate (local LLM) → review → narrate (local TTS) → MP3 / M4A / M4B → MP4 → private YouTube upload
+```
 
 Everything runs on your Mac. There are no paid APIs, subscriptions or trials. Book text never leaves the machine; only the videos you choose to upload go to YouTube, and only as **private** videos.
 
