@@ -1,0 +1,17 @@
+# environments and caches
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+.DS_Store
+
+# runtime downloads written to the working directory by silero
+latest_silero_models.yml
+
+# local tool config
+.claude/launch.json
+
+# never commit Google OAuth client secrets or tokens
+client_secret*.json
+*.token.json

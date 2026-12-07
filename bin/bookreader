@@ -1,0 +1,5 @@
+#!/bin/sh
+# Launch BookReader from the project checkout (works even when macOS hides the venv's .pth file).
+DIR="$(cd "$(dirname "$0")/.." && pwd)"
+export PYTHONPATH="$DIR/src${PYTHONPATH:+:$PYTHONPATH}"
+exec "$DIR/.venv/bin/python" -m bookreader "$@"

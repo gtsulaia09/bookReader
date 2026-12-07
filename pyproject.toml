@@ -1,0 +1,68 @@
+[project]
+name = "bookreader"
+version = "0.1.0"
+description = "Local-first English to Russian audiobook studio with private YouTube upload"
+authors = [
+    { name = "Gio Tsulaia", email = "giowulaia76@gmail.com" }
+]
+requires-python = ">=3.12"
+dependencies = [
+    "beautifulsoup4>=4.15.0",
+    "ebooklib>=0.21",
+    "fastapi>=0.165.2",
+    "google-api-python-client>=2.203.0",
+    "google-auth-httplib2>=0.4.4",
+    "google-auth-oauthlib>=1.5.0",
+    "httpx>=0.29.0",
+    "keyring>=25.7.0",
+    "lxml>=6.2.1",
+    "num2words>=0.5.14",
+    "numpy>=2.5.5",
+    "pillow>=13.0.0",
+    "playwright>=1.65.3",
+    "pydantic>=2.14.4",
+    "pymorphy3>=2.0.6",
+    "pymorphy3-dicts-ru>=2.4.417150.4580142",
+    "pymupdf>=2.2",
+    "python-docx>=1.2.0",
+    "python-multipart>=0.0.34",
+    "pywebview>=6.2.1",
+    "readability-lxml>=0.9",
+    "silero>=0.5.5",
+    "torch>=2.15.0",
+    "trafilatura>=2.4.0",
+    "uvicorn[standard]>=0.55.0",
+]
+
+[project.scripts]
+bookreader = "bookreader.cli:main"
+
+[project.optional-dependencies]
+piper = [
+    "piper-tts>=1.9.0",
+]
+eval = [
+    "faster-whisper>=1.2.1",
+    "jiwer>=4.0.0",
+]
+
+[build-system]
+requires = ["uv_build>=0.11.21,<0.12.0"]
+build-backend = "uv_build"
+
+[dependency-groups]
+dev = [
+    "pytest>=9.2.0",
+]
+
+[tool.pytest.ini_options]
+pythonpath = ["src", "."]
+testpaths = ["tests"]
+addopts = "-m 'not llm'"  # real-model translation tests take minutes: run them with `pytest -m llm`
+filterwarnings = ["ignore::DeprecationWarning", "ignore::FutureWarning", "ignore::SyntaxWarning",
+                  "ignore::bs4.XMLParsedAsHTMLWarning", "ignore::bs4.MarkupResemblesLocatorWarning"]
+markers = [
+    "llm: needs a running Ollama server with the translation model",
+    "tts: downloads/runs a local TTS model",
+    "youtube: talks to the real YouTube API (needs credentials)",
+]
