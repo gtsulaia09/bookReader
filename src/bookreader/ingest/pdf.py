@@ -19,7 +19,7 @@ from pathlib import Path
 
 import pymupdf
 
-from ..document import BookDocument, SourceInfo
+from ..document import Block, BookDocument, ChapterDoc, SourceInfo, classify_title
 from .structure import HBlock, looks_like_heading, split_into_chapters
 
 _TERMINAL = tuple('.!?…:;"\'”’»)]—–')
@@ -70,6 +70,39 @@ def _page_lines(page: pymupdf.Page, pno: int, ocr: bool) -> list[_Line]:
 
 def _norm_running(text: str) -> str:
     return re.sub(r"\d+", "#", text.lower()).strip()
+
+
+MIN_SECTION_WORDS = 60
+
+
+def _merge_fragments(chapters: list[ChapterDoc]) -> list[ChapterDoc]:
+    """Designed PDFs (reports, magazines) set bylines, captions and part titles in large type, which would
+    otherwise become tiny "chapters". Fold any section under MIN_SECTION_WORDS into the one that follows
+    (or the previous one at the end), keeping its title as a heading inside."""
+    if len(chapters) < 3:
+        return chapters
+    out: list[ChapterDoc] = []
+    carry: list[Block] = []
+    carry_title = ""
+    for ch in chapters:
+        if carry:
+            ch.blocks = carry + ch.blocks
+            if ch.kind == "front" and classify_title(carry_title) != "front":
+                ch.kind = classify_title(carry_title)
+            carry = []
+        structural = looks_like_heading(ch.title) or ch.kind not in ("chapter", "front")  # "Prologue", "Chapter 3"
+        if ch.word_count < MIN_SECTION_WORDS and ch.kind != "front" and not structural:
+            carry = [Block("h", ch.title)] + ch.blocks
+            carry_title = carry_title or ch.title
+            continue
+        carry_title = ""
+        out.append(ch)
+    if carry:
+        if out:
+            out[-1].blocks += carry
+        else:
+            return chapters
+    return out
 
 
 def import_pdf(path: Path, ocr: bool = False) -> BookDocument:
@@ -164,6 +197,8 @@ def import_pdf(path: Path, ocr: bool = False) -> BookDocument:
         pending_titles = list(toc_by_page.get(pno, []))
         prev: _Line | None = None
         for ln in lines:
+            if ln.size >= body * 1.25 and len(re.findall(r"[^\W\d_]", ln.text)) < 3:
+                continue  # decoration: pull-quote figures ("75%"), arrows, ornaments, lone "?"
             is_head = (ln.size >= body * 1.25 and len(ln.text) < 120) or (
                 ln.bold and looks_like_heading(ln.text)) or (len(ln.text) < 60 and looks_like_heading(ln.text) and ln.size >= body)
             if is_head:
@@ -211,7 +246,7 @@ def import_pdf(path: Path, ocr: bool = False) -> BookDocument:
     meta = doc.metadata or {}
     title = (meta.get("title") or "").strip() or path.stem
     author = (meta.get("author") or "").strip()
-    chapters = split_into_chapters(blocks, default_title=title)
+    chapters = _merge_fragments(split_into_chapters(blocks, default_title=title))
 
     cover = None
     try:

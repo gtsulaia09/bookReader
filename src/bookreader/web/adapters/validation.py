@@ -46,9 +46,10 @@ def validate_chapters(chapters: list[ChapterDoc]) -> list[list[str]]:
             issues[i].append(f"[navigation] Contains navigation-like lines: {', '.join(nav[:3])}")
         if c.blocks:
             first = c.blocks[0].text.lstrip("“\"'«(—– ")
-            if first[:1].islower():
+            byline = re.match(r"^(by|translated by|edited by)\s+[A-Z]", first) and len(first.split()) <= 12
+            if first[:1].islower() and not byline:
                 issues[i].append("[boundary] Starts mid-sentence; the chapter boundary may be wrong")
-            last = c.blocks[-1].text.rstrip()
+            last = re.sub(r"(?<=[.!?…\"”’»)])[\d¹²³⁴-⁹⁰,\s]+$", "", c.blocks[-1].text.rstrip())  # trailing footnote marks
             if len(last) > 80 and not re.search(r"[.!?…\"”’»)\]*—–:;]$", last):
                 issues[i].append("[boundary] Ends mid-sentence; the end of the chapter may be missing")
         for w in c.warnings:

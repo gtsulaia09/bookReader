@@ -96,3 +96,16 @@ def test_borrow_only_books_are_refused():
 def test_non_book_items_are_refused():
     with pytest.raises(RuntimeError, match="not a book"):
         run(FakeFetcher(item([], mediatype="audio"), {}))
+
+
+def test_bylines_and_footnote_marks_are_not_boundary_errors():
+    from bookreader.document import Block, ChapterDoc
+    from bookreader.web.adapters.validation import validate_chapters
+
+    body = "This essay is long enough to count as a proper section of the report. " * 12
+    chs = [ChapterDoc(f"Essay {i}", [Block("p", "by Brad Bigelow"), Block("p", body + "junked like so many of its ilk.97")])
+           for i in range(3)]
+    chs.append(ChapterDoc("Broken", [Block("p", "and then the text continues " + body + "without an ending because it was cut")]))
+    issues = validate_chapters(chs)
+    assert not any("[boundary]" in i for iss in issues[:3] for i in iss)
+    assert sum("[boundary]" in i for i in issues[3]) == 2  # real breaks are still caught
