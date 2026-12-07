@@ -1,4 +1,5 @@
-import { api, put, h, mount, toast, fail } from "./core.js";
+import { api, post, put, del, h, mount, toast, fail, fmtBytes, plural, confirmDialog } from "./core.js";
+import { openBookManager } from "./manage.js";
 
 export async function settingsView(main) {
   const [s, sys] = await Promise.all([api("/api/settings"), api("/api/system")]);
@@ -18,8 +19,12 @@ export async function settingsView(main) {
     line(sys.playwright, sys.playwright ? "Browser rendering available for JavaScript sites" : "Playwright not installed: JavaScript-only sites cannot be imported", "Run: uv run playwright install chromium"),
     h("div.small.muted", `Data folder: ${sys.data_dir}`));
 
+  const storage = h("div.section", h("h3", "Storage on this Mac"), h("div.panel.small.muted", "Measuring…"));
+  storagePanel(storage);
+
   mount(main, h("div.page", h("div.page-head", h("div", h("h1", "Settings"), h("div.sub", "Changing a model or voice never deletes existing translations or audio."))),
     health,
+    storage,
     group("Translation",
       sel("translation_model", "Translation model (Ollama)", models, "Recommended on 16 GB: gemma4:12b. Bigger models need more memory."),
       sel("analysis_model", "Model for analysis, glossary and summaries", [["", "Same as translation model"], ...models]),
@@ -70,3 +75,57 @@ export async function settingsView(main) {
 
 function group(title, ...children) { return h("div.section", h("h3", title), h("div.panel.stack", { style: { gap: "14px" } }, children)); }
 function line(ok, text, fix) { return h("div.row.small", h("span.dot", { class: ok ? "good" : "bad" }), h("span", text), !ok && fix ? h("span.mono.muted", fix) : null); }
+
+// Everything BookReader keeps on disk, with a way to remove each part.
+async function storagePanel(box) {
+  let st;
+  try { st = await api("/api/storage"); } catch (e) { mount(box, h("h3", "Storage on this Mac"), h("div.notice.bad.small", e.message)); return; }
+  const redraw = () => storagePanel(box);
+  const clear = (items, title, text, label = "Remove") => async () => {
+    if (text && !(await confirmDialog(title, text, label, true))) return;
+    try { const r = await post("/api/storage/clear", { items }); toast(`Done${r.freed_bytes ? ` · ${fmtBytes(r.freed_bytes)} freed` : ""}`); redraw(); } catch (e) { fail(e); }
+  };
+  const row = (label, detail, bytes, action) => h("tr",
+    h("td", h("div", label), detail ? h("div.small.muted", detail) : null),
+    h("td.size", { style: { textAlign: "right", width: "90px" } }, bytes === null ? "" : fmtBytes(bytes)),
+    h("td", { style: { textAlign: "right", width: "150px" } }, action));
+  const btn = (text, onclick, disabled) => h("button.btn.small.ghost.danger", { onclick, disabled }, text);
+  const booksBytes = st.books.reduce((a, b) => a + b.bytes, 0);
+  const modelsBytes = st.models.reduce((a, m) => a + m.bytes, 0);
+
+  const books = st.books.length ? h("table.list", h("tbody", st.books.map((b) => row(
+    h("a", { href: `#/book/${b.id}` }, b.title), null, b.bytes,
+    h("button.btn.small.ghost", { onclick: () => openBookManager(b.id, { onChanged: redraw, onDeleted: redraw }) }, "Delete…"))))) : h("div.small.muted", "No books.");
+
+  const other = h("table.list", h("tbody",
+    st.leftovers.folders.length ? row("Folders of deleted books", `${plural(st.leftovers.folders.length, "folder")} no book refers to any more`, st.leftovers.bytes,
+      btn("Remove", clear(["leftovers"], "Remove leftover folders?", h("div.stack", h("div", "These folders belong to no book in the library:"), h("div.mono.small", { style: { whiteSpace: "pre-wrap" } }, st.leftovers.folders.join("\n")))))) : null,
+    row("Website page cache", `${plural(st.web_cache.entries, "page")} kept so re-imports do not hit the site again`, st.web_cache.bytes,
+      btn("Clear", clear(["web_cache"]), !st.web_cache.entries && !st.web_cache.bytes)),
+    row("Voice previews", plural(st.previews.files, "sample"), st.previews.bytes, btn("Clear", clear(["previews"]), !st.previews.files)),
+    row("Website sign-ins", st.browser_sessions.sites.length ? `Saved browser sessions for ${st.browser_sessions.sites.join(", ")}` : "None saved", st.browser_sessions.bytes,
+      btn("Sign out of all", clear(["browser_sessions"], "Forget website sign-ins?", "You will have to sign in again before importing from those sites.", "Forget"), !st.browser_sessions.sites.length && !st.browser_sessions.bytes)),
+    row("Downloaded voices", `${plural(st.voices.files, "file")} (Piper voice models)`, st.voices.bytes,
+      btn("Remove", clear(["voices"], "Remove downloaded voices?", "A Piper voice is downloaded again the next time it is used, which needs the internet. Existing audio is not affected."), !st.voices.files)),
+    row("Job history", `${plural(st.jobs.finished, "finished job")} · ${plural(st.jobs.failed, "failed job")}`, null,
+      h("div.row", { style: { gap: "2px", justifyContent: "flex-end" } }, btn("Finished", clear(["finished_jobs"]), !st.jobs.finished), btn("Failed", clear(["failed_jobs"]), !st.jobs.failed))),
+    row("Unfinished website imports", plural(st.web_imports.drafts, "draft"), null, btn("Discard", clear(["web_imports"], "Discard unfinished imports?", "Website imports that were never added to the library are forgotten."), !st.web_imports.drafts)),
+    row("Library database", "Book text, translations, settings", st.database_bytes, null)));
+
+  const models = st.models.length ? h("table.list", h("tbody", st.models.map((m) => row(
+    h("span.mono", m.name), m.in_use ? h("span.chip.accent", "in use") : null, m.bytes,
+    btn("Delete", async () => {
+      const text = h("div.stack", h("div", `The model file (${fmtBytes(m.bytes)}) is deleted from Ollama. You can download it again with “ollama pull ${m.name}”.`),
+        m.in_use ? h("div.notice.warn.small", "It is selected for translation in these settings: translation stops working until you choose another model.") : null);
+      if (!(await confirmDialog(`Delete ${m.name}?`, text, "Delete model", true))) return;
+      try { await del(`/api/models?name=${encodeURIComponent(m.name)}`); toast(`${m.name} deleted`); redraw(); } catch (e) { fail(e); }
+    }))))) : h("div.small.muted", "Ollama is not running, so its models cannot be listed.");
+
+  mount(box, h("h3", "Storage on this Mac"),
+    h("div.panel.stack", { style: { gap: "16px" } },
+      h("div.row.small", h("span.muted", "BookReader data: "), h("b", fmtBytes(st.total_bytes)), h("span.muted", ` · books ${fmtBytes(booksBytes)}`),
+        modelsBytes ? h("span.muted", ` · Ollama models ${fmtBytes(modelsBytes)} (stored by Ollama)`) : null, h("div.spacer"), h("span.mono.faint", st.data_dir)),
+      h("div", h("div.small.muted", { style: { marginBottom: "4px" } }, "Books"), books),
+      h("div", h("div.small.muted", { style: { marginBottom: "4px" } }, "Caches and history"), other),
+      h("div", h("div.small.muted", { style: { marginBottom: "4px" } }, "Translation models"), models)));
+}

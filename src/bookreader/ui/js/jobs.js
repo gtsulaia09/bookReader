@@ -1,4 +1,4 @@
-import { api, post, h, mount, modal, bar, statusChip, fail } from "./core.js";
+import { api, post, del, h, mount, modal, bar, statusChip, fail } from "./core.js";
 
 const KIND = {
   web_analyze: "Analysing website", web_extract: "Extracting chapters", analyze_book: "Analysing book",
@@ -34,14 +34,16 @@ function openJobs() {
     mount(body,
       h("div.row", { style: { marginBottom: "10px" } },
         h("button.btn.small", { onclick: () => post(`/api/queue/${last.paused ? "resume" : "pause"}`).then(draw) }, last.paused ? "Resume queue" : "Pause queue"),
-        h("button.btn.small.ghost", { onclick: () => post("/api/queue/clear").then(draw) }, "Clear finished"),
+        h("button.btn.small.ghost", { disabled: !last.jobs.some((j) => ["done", "cancelled"].includes(j.status)), onclick: () => post("/api/queue/clear").then(draw).catch(fail) }, "Clear finished"),
+        h("button.btn.small.ghost.danger", { disabled: !last.jobs.some((j) => j.status === "failed"), onclick: () => post("/api/storage/clear", { items: ["failed_jobs"] }).then(draw).catch(fail) }, "Clear failed"),
         h("div.spacer"), h("span.small.muted", "Heavy jobs run one at a time to keep memory free.")),
       last.jobs.length ? last.jobs.map((j) => h("div.job",
         h("div.line1", statusChip(j.status), h("b", KIND[j.kind] || j.kind), h("span.muted.small", [j.book_title, j.chapter_title].filter(Boolean).join(" · ")),
           h("div.spacer"),
           ["running", "queued", "waiting"].includes(j.status) ? h("button.btn.small.ghost", { onclick: () => post(`/api/jobs/${j.id}/pause`).then(draw) }, "Pause") : null,
           ["paused", "failed", "cancelled"].includes(j.status) ? h("button.btn.small.ghost", { onclick: () => post(`/api/jobs/${j.id}/resume`).then(draw) }, j.status === "failed" ? "Retry" : "Resume") : null,
-          ["running", "queued", "waiting", "paused"].includes(j.status) ? h("button.btn.small.ghost.danger", { onclick: () => post(`/api/jobs/${j.id}/cancel`).then(draw) }, "Cancel") : null),
+          ["running", "queued", "waiting", "paused"].includes(j.status) ? h("button.btn.small.ghost.danger", { onclick: () => post(`/api/jobs/${j.id}/cancel`).then(draw) }, "Cancel") : null,
+          ["done", "failed", "cancelled"].includes(j.status) ? h("button.btn.small.ghost", { title: "Remove from the list", "aria-label": "Remove job", onclick: () => del(`/api/jobs/${j.id}`).then(draw).catch(fail) }, "✕") : null),
         j.status === "running" ? bar(Math.round(j.progress * 100), 100, "accent") : null,
         j.message ? h("div.msg", j.message) : null,
         j.status === "failed" && j.error ? h("details.small", h("summary.muted", "Error details"), h("pre.mono", { style: { whiteSpace: "pre-wrap" } }, j.error)) : null))

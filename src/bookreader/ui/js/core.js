@@ -87,7 +87,7 @@ export function confirmDialog(title, text, okLabel = "Continue", danger = false)
   return new Promise((resolve) => {
     let done = false;
     const m = modal({
-      title, body: h("p", text),
+      title, body: h("div", text),
       foot: [h("button.btn", { onclick: () => { done = true; m.close(); resolve(false); } }, "Cancel"),
              h("button.btn", { class: danger ? "danger" : "primary", onclick: () => { done = true; m.close(); resolve(true); } }, okLabel)],
       onClose: () => { if (!done) resolve(false); },
@@ -149,3 +149,15 @@ export function debounce(fn, ms = 400) {
 }
 
 export const state = { books: [], system: null, settings: null };
+
+// Sizes as Finder shows them (decimal units).
+export function fmtBytes(n) {
+  n = n || 0;
+  if (n < 1000) return `${n} B`;
+  const units = ["KB", "MB", "GB", "TB"];
+  let i = -1;
+  do { n /= 1000; i++; } while (n >= 1000 && i < units.length - 1);
+  return `${n < 10 ? n.toFixed(1) : Math.round(n)} ${units[i]}`;
+}
+
+export const plural = (n, word, many = word + "s") => `${fmtInt(n)} ${n === 1 ? word : many}`;

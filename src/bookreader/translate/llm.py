@@ -89,6 +89,13 @@ class OllamaBackend:
         raw = self.chat(model, system, user, json_mode=True, **kw)
         return parse_json_loose(raw)
 
+    def delete_model(self, model: str) -> None:
+        """Remove a model from Ollama's store (frees its disk space)."""
+        r = self.client.request("DELETE", f"{self.url}/api/delete", json={"model": model}, timeout=60)
+        if r.status_code == 404:
+            raise KeyError(f"Model '{model}' is not installed.")
+        r.raise_for_status()
+
     def unload(self, model: str | None = None) -> None:
         names = [model] if model else [m.get("name") for m in self.loaded()]
         for name in names:

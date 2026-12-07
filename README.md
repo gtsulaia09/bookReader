@@ -18,11 +18,12 @@ Built and tested on a MacBook Pro M1 Pro with 16 GB of memory.
 | **Import** | EPUB (spine + table of contents; DRM-protected files are refused), PDF (reading order, running headers/footers removed, two columns, optional OCR), TXT, DOCX, Markdown, and **websites** (see below). |
 | **Reader** | English, Russian, or side by side; chapter list; search; bookmarks; font size; dark theme; reading progress. |
 | **Translation Studio** | Book analysis (genre, voice, characters); an editable glossary with locked names; chapter summaries carried forward as context; paragraph-level review and editing with history; retranslation of single paragraphs; automatic checks; an excerpt test before committing a whole book. |
-| **Audiobook Studio** | Voice choice with previews, speed, pauses, volume, and a pronunciation dictionary (with `+` stress marks). Per-chapter regeneration; one voice per book; loudness-normalised MP3/M4A; an M4B with chapter markers and cover. |
+| **Audiobook Studio** | Voice choice with previews, speed, pauses, volume, and a pronunciation dictionary (with `+` stress marks). Per-chapter regeneration; one voice per book; loudness-normalised MP3/M4A. The audiobook card shows whether the single **M4B** (chapter markers, cover) is ready, incomplete or out of date, builds it automatically once the last chapter is narrated, and offers it as a download, or every chapter as a ZIP. One player plays the book chapter after chapter, remembers where you stopped and works with the Mac's media keys. |
+| **Deleting** | **Delete…** on a book, the **⋯** on a chapter and **Settings → Storage on this Mac** show what is stored and how big it is. Remove any part (M4B, chapter audio, videos, narration cache, translation, history, glossary, reading data), a chapter, a whole book, its private YouTube uploads, caches, website sign-ins, downloaded voices, job history, import drafts or Ollama models. Every removal is confirmed; running jobs for the book are stopped first; nothing outside BookReader's own folders is ever deleted. |
 | **YouTube** | OAuth desktop sign-in (tokens in the macOS Keychain); resumable uploads; title-card MP4 per chapter; a private playlist in chapter order; quota tracking with automatic resume after the daily reset. |
 | **Jobs** | One persistent background queue with progress, pause, resume, cancel and retry. It survives crashes and restarts, and at most one large model is in memory at a time. |
 
-The original English text is never modified or discarded. Translations, edits and earlier versions are all kept in the local SQLite library.
+The original English text is never modified, and is only discarded when you delete its chapter or book. Translations, edits and earlier versions are kept in the local SQLite library until you choose to delete them.
 
 ---
 
@@ -196,6 +197,7 @@ src/bookreader/
   audio/         narration, FFmpeg (loudness, MP3/M4A/M4B, MP4), title cards
   youtube/       OAuth, private uploads, playlists, quota
   jobs.py        persistent job queue          pipeline.py   wiring + job handlers
+  cleanup.py     sizes, deletion, M4B status
   storage.py     SQLite library                server.py     local HTTP API
   ui/            the app (plain ES modules, no build step)
 docs/            DECISIONS.md (research and choices), SECURITY.md

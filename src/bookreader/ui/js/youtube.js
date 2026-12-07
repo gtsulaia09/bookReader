@@ -1,4 +1,4 @@
-import { api, post, h, mount, statusChip, toast, fail, duration } from "./core.js";
+import { api, post, del, h, mount, statusChip, toast, fail, duration } from "./core.js";
 
 export async function youtubeView(main, bookId) {
   let timer;
@@ -55,7 +55,9 @@ function setupPanel(st, redraw) {
       h("li", "Credentials → Create credentials → OAuth client ID → Application type ", h("b", "Desktop app"), " → download the JSON."),
       h("li", "Load that JSON here, then click Connect. Google's own sign-in page opens in your browser; BookReader never sees your password.")),
     h("div.row", h("label.btn", { class: st.client_secret ? "" : "primary" }, st.client_secret ? "Replace OAuth client JSON" : "Load OAuth client JSON", file),
-      st.client_secret ? h("span.chip.good", "client JSON loaded") : null, h("div.spacer"),
+      st.client_secret ? h("span.chip.good", "client JSON loaded") : null,
+      st.client_secret ? h("button.btn.small.ghost.danger", { title: "Delete the stored OAuth client JSON from this Mac", onclick: () => del("/api/youtube/client-secret").then(() => { toast("OAuth client removed"); redraw(); }).catch(fail) }, "Remove") : null,
+      h("div.spacer"),
       h("button.btn.primary", { disabled: !st.client_secret || st.connecting, onclick: () => post("/api/youtube/connect").then(() => { toast("Finish signing in in your browser"); setTimeout(redraw, 800); }).catch(fail) },
         st.connecting ? "Waiting for Google sign-in…" : "Connect")));
 }

@@ -26,7 +26,7 @@ SCOPES = ["https://www.googleapis.com/auth/youtube"]
 KEYRING_SERVICE = "BookReader YouTube"
 KEYRING_USER = "oauth-credentials"
 PRIVACY = "private"
-QUOTA = {"insert": None, "list": 1, "playlist_insert": 50, "playlist_item_insert": 50, "update": 50}
+QUOTA = {"insert": None, "list": 1, "playlist_insert": 50, "playlist_item_insert": 50, "update": 50, "delete": 50}
 RETRIABLE_STATUS = {500, 502, 503, 504}
 
 
@@ -47,6 +47,10 @@ class PrivacyViolation(YouTubeError):
 
 
 # ---------------------------------------------------------------------- auth
+def remove_client_secret(store: Store) -> None:
+    store.paths.youtube_client_secret.unlink(missing_ok=True)
+
+
 def has_client_secret(store: Store) -> bool:
     return store.paths.youtube_client_secret.exists()
 
@@ -375,6 +379,50 @@ class Uploader:
             "playlistId": pid, "position": int(position),
             "resourceId": {"kind": "youtube#video", "videoId": ch["youtube_video_id"]}}}))
         self.store.update_chapter(chapter_id, playlist_item_id=r["id"])
+
+    # ---------------------------------------------------------------- removal (only on explicit request)
+    def _delete(self, req) -> bool:
+        """Execute a delete; a resource that is already gone counts as deleted."""
+        from googleapiclient.errors import HttpError
+
+        try:
+            _execute(req)
+        except YouTubeError as e:
+            cause = e.__cause__
+            if isinstance(cause, HttpError) and cause.resp.status == 404:
+                return False
+            raise
+        return True
+
+    def delete_video(self, chapter_id: int) -> bool:
+        ch = self.store.chapter(chapter_id)
+        assert ch
+        if not ch["youtube_video_id"]:
+            return False
+        self._charge(QUOTA["delete"])
+        existed = self._delete(self.yt.videos().delete(id=ch["youtube_video_id"]))
+        self.store.update_chapter(chapter_id, youtube_video_id="", playlist_item_id="", upload_status="pending",
+                                  upload_error="")
+        return existed
+
+    def delete_playlist(self, book_id: int) -> bool:
+        book = self.store.book(book_id)
+        assert book
+        if not book["youtube_playlist_id"]:
+            return False
+        self._charge(QUOTA["delete"])
+        existed = self._delete(self.yt.playlists().delete(id=book["youtube_playlist_id"]))
+        self.store.update_book(book_id, youtube_playlist_id="")
+        self.store.x("UPDATE chapters SET playlist_item_id='' WHERE book_id=?", book_id)
+        return existed
+
+    def delete_book_uploads(self, book_id: int, chapter_ids: list[int] | None = None) -> int:
+        chs = [c for c in self.store.chapters(book_id) if c["youtube_video_id"]
+               and (chapter_ids is None or c["id"] in chapter_ids)]
+        n = sum(1 for c in chs if self.delete_video(c["id"]))
+        if chapter_ids is None:
+            self.delete_playlist(book_id)
+        return n
 
     def sync_processing(self, book_id: int) -> list[dict[str, Any]]:
         """Read YouTube's processing state (e.g. rejected for length on unverified accounts)."""

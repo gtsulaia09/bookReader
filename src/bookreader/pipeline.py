@@ -17,6 +17,7 @@ from zoneinfo import ZoneInfo
 from .audio import ffmpeg
 from .audio.narrate import Narrator, safe_filename
 from .audio.video import chapter_video
+from .cleanup import audiobook_status, record_m4b, remove_path
 from .config import AppPaths
 from .document import BookDocument
 from .ingest import import_file
@@ -115,6 +116,22 @@ class App:
             raise
         if ctx.payload.get("chain"):
             self.queue.enqueue("video_chapter", ctx.book_id, ctx.chapter_id, {"chain": True})
+        self._maybe_queue_m4b(ctx.book_id, ctx.job["id"])  # type: ignore[arg-type]
+
+    def _maybe_queue_m4b(self, book_id: int, running_job: int | None = None) -> None:
+        """Rebuild the single-file audiobook once every selected chapter has audio and no narration is pending."""
+        if not self.store.settings().make_m4b:
+            return
+        chs = self.store.chapters(book_id, selected_only=True)
+        if not chs or any(c["audio_status"] != "done" for c in chs):
+            return
+        pending = self.store.q1("SELECT 1 FROM jobs WHERE book_id=? AND kind='narrate_chapter' AND "
+                                "status IN ('queued','running','paused','waiting') AND id!=COALESCE(?, -1)", book_id, running_job)
+        if pending:
+            return
+        if audiobook_status(self.store, book_id)["state"] in ("ready", "building"):
+            return
+        self.queue.enqueue("m4b_book", book_id)
 
     def _job_video(self, ctx: JobContext) -> None:
         ctx.progress(0.1, "Rendering title card and MP4")
@@ -223,8 +240,29 @@ class App:
         ffmpeg.build_m4b([(Path(c["audio_path"]), c["title_ru"] or c["title"]) for c in chs], out, title=title,
                          author=book["author_ru"] or book["author"], cover=cover,
                          bitrate=self.store.settings().audio_bitrate)
-        self.store.update_book(book_id, m4b_path=str(out))
+        if book["m4b_path"] and Path(book["m4b_path"]) != out:
+            remove_path(book["m4b_path"])  # the title changed: don't leave the old file behind
+        record_m4b(self.store, book_id, out, chs, ffmpeg.duration(out))
         return out
+
+    def stop_jobs(self, book_id: int, chapter_ids: list[int] | None = None, timeout: float = 120) -> None:
+        """Cancel the book's (or chapters') jobs and wait until none of them is running, so files can be
+        removed safely. Raises if a job does not stop in time."""
+        rows = self.store.q("SELECT id, chapter_id, status FROM jobs WHERE book_id=? AND "
+                            "status IN ('queued','running','paused','waiting','pausing','cancelling')", book_id)
+        scope = [r for r in rows if chapter_ids is None or r["chapter_id"] in chapter_ids or r["chapter_id"] is None]
+        for r in scope:
+            self.queue.cancel(r["id"])
+        ids = [r["id"] for r in scope]
+        deadline = time.time() + timeout
+        while ids and time.time() < deadline:
+            marks = ",".join("?" * len(ids))
+            if not self.store.q1(f"SELECT 1 FROM jobs WHERE id IN ({marks}) AND status IN ('running','cancelling','pausing')", *ids):
+                return
+            time.sleep(0.3)
+        if ids and self.store.q1(f"SELECT 1 FROM jobs WHERE id IN ({','.join('?' * len(ids))}) AND "
+                                 "status IN ('running','cancelling','pausing')", *ids):
+            raise RuntimeError("A running job for this book did not stop in time. Try again in a moment.")
 
     # ------------------------------------------------------------------ status
     def pipeline_status(self, book_id: int) -> dict[str, Any]:
@@ -248,7 +286,7 @@ class App:
             "video": {"done": count("video_status"), "total": n},
             "upload": {"done": count("upload_status"), "total": n,
                        "errors": sum(1 for c in chs if c["upload_status"] in ("error", "privacy-error", "rejected"))},
-            "m4b": book["m4b_path"],
+            "m4b": audiobook_status(self.store, book_id),
         }
 
     def manifest(self, book_id: int) -> dict[str, Any]:
@@ -271,7 +309,7 @@ class App:
             "title": book["title"], "author": book["author"], "title_ru": book["title_ru"], "author_ru": book["author_ru"],
             "source": {"kind": book["source_kind"], "uri": book["source_uri"], "site": book["site_name"],
                        "method": book["extraction_method"], "original_file": book["source_file"]},
-            "m4b": book["m4b_path"],
+            "m4b": book["m4b_path"], "m4b_status": audiobook_status(self.store, book_id)["state"],
             "youtube_playlist": f"https://www.youtube.com/playlist?list={book['youtube_playlist_id']}"
             if book["youtube_playlist_id"] else "",
             "chapters": chapters, "generated_at": time.strftime("%Y-%m-%dT%H:%M:%S"),

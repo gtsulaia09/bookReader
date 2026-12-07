@@ -1,4 +1,4 @@
-import { api, post, patch, h, mount, modal, toast, fail, statusChip, fmtInt, bar, esc } from "./core.js";
+import { api, post, patch, del, h, mount, modal, toast, fail, statusChip, fmtInt, bar, esc, confirmDialog } from "./core.js";
 
 const RIGHTS = "I have the right to convert this book: it is in the public domain where I live, it is my own work, or I have the rights holder's permission. I understand that a private upload does not by itself make copying legal, and that BookReader never removes DRM, paywalls or other access controls.";
 
@@ -70,7 +70,11 @@ export async function webImportView(main, id) {
     const head = h("div.page-head",
       h("div", h("div.small.muted", "Website import"), h("h1", p.title || p.url),
         h("div.sub", p.author ? `${p.author} · ` : "", p.site_name || "", p.page_type ? ` · detected: ${describe(p.page_type)}` : "")),
-      h("div.row", h("a.btn", { href: "#/library" }, "Cancel")));
+      h("div.row", h("a.btn.ghost", { href: "#/library" }, "Back to library"),
+        rec.book_id ? null : h("button.btn.ghost.danger", { title: "Forget this import and the pages fetched for it", onclick: async () => {
+          if (!(await confirmDialog("Discard this import?", "The chapter list and the extracted text are removed. Nothing was added to your library yet.", "Discard", true))) return;
+          try { clearTimeout(timer); await del(`/api/web-imports/${id}`); toast("Import discarded"); location.hash = "#/library"; } catch (e) { fail(e); }
+        } }, "Discard import")));
     const status = busy
       ? h("div.notice.info", h("div.row", h("span.dot.run"), h("b", rec.job?.message || "Analysing…")), h("div", { style: { marginTop: "8px" } }, bar(Math.round((rec.job?.progress || 0) * 100), 100, "accent")))
       : rec.status === "failed" ? h("div.notice.bad", h("b", "Import failed. "), rec.error, accessHelp(rec.error, p.url))

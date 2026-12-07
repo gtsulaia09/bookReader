@@ -29,6 +29,8 @@ class FakeYouTube:
     def __init__(self, reported_privacy="private"):
         self.reported_privacy = reported_privacy
         self.inserted, self.updates, self.created_playlists, self.items = [], [], [], []
+        self.deleted: list[str] = []
+        self.gone: set[str] = set()  # ids already deleted on YouTube by hand
         self.playlist_order: list[str] = []  # simulates YouTube's ordering by "position"
         self._n = 0
 
@@ -60,6 +62,10 @@ class FakeYouTube:
         self.updates.append(body)
         return Req(lambda: body)
 
+    def delete(self, id):
+        self.deleted.append(id)
+        return Req(lambda: _gone() if id in self.gone else "")
+
 
 class _Playlists:
     def __init__(self, yt):
@@ -71,6 +77,17 @@ class _Playlists:
 
     def list(self, part, id):
         return Req(lambda: {"items": [{"id": id, "status": {"privacyStatus": "private"}}]})
+
+    def delete(self, id):
+        self.yt.deleted.append(id)
+        return Req(lambda: "")
+
+
+def _gone():
+    import httplib2
+    from googleapiclient.errors import HttpError
+
+    raise HttpError(httplib2.Response({"status": 404}), b'{"error": {"errors": [{"reason": "videoNotFound"}]}}')
 
 
 class _Items:
@@ -160,3 +177,25 @@ def test_no_code_path_sends_another_privacy_value():
     src = open(ytc.__file__, encoding="utf-8").read()
     for bad in ('"public"', "'public'", '"unlisted"', "'unlisted'"):
         assert bad not in src
+
+
+def test_delete_uploads_of_chapters_and_book(store, ready):
+    fake = FakeYouTube()
+    up = Uploader(store, fake)
+    for c in ready:
+        up.upload_chapter(c["id"])
+    first = store.chapter(ready[0]["id"])["youtube_video_id"]
+    assert up.delete_book_uploads(store.book(ready[0]["book_id"])["id"], [ready[0]["id"]]) == 1
+    assert fake.deleted == [first]
+    row = store.chapter(ready[0]["id"])
+    assert row["youtube_video_id"] == "" and row["upload_status"] == "pending"
+    assert store.book(ready[0]["book_id"])["youtube_playlist_id"] == "PL1"  # a chapter scope keeps the playlist
+
+    fake.gone.add(store.chapter(ready[1]["id"])["youtube_video_id"])  # removed on youtube.com already
+    n = up.delete_book_uploads(ready[0]["book_id"])
+    assert n == len(ready) - 2  # the vanished one is not counted, and it is not an error
+    assert "PL1" in fake.deleted and store.book(ready[0]["book_id"])["youtube_playlist_id"] == ""
+    assert all(not store.chapter(c["id"])["youtube_video_id"] for c in ready)
+    assert store.quota_used_today() >= 1600 * len(ready) + 50 * (len(ready) + 1)
+    # deleting never re-uploads or changes privacy of anything
+    assert all(u["status"]["privacyStatus"] == "private" for u in fake.updates if "status" in u)

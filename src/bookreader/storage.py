@@ -40,6 +40,7 @@ CREATE TABLE IF NOT EXISTS books (
     rights_confirmed INTEGER NOT NULL DEFAULT 0,
     youtube_playlist_id TEXT NOT NULL DEFAULT '',
     m4b_path TEXT NOT NULL DEFAULT '',
+    m4b_info TEXT NOT NULL DEFAULT '',
     import_warnings TEXT NOT NULL DEFAULT '[]',
     created_at REAL NOT NULL,
     updated_at REAL NOT NULL
@@ -185,6 +186,16 @@ class Store:
         self.paths = paths
         self._local = threading.local()
         self.conn.executescript(SCHEMA)
+        self._migrate()
+
+    def _migrate(self) -> None:
+        """Add columns introduced after a library was created (SQLite has no IF NOT EXISTS for columns)."""
+        added = {"books": {"m4b_info": "TEXT NOT NULL DEFAULT ''"}}
+        for table, cols in added.items():
+            have = {r["name"] for r in self.conn.execute(f"PRAGMA table_info({table})").fetchall()}
+            for name, decl in cols.items():
+                if name not in have:
+                    self.conn.execute(f"ALTER TABLE {table} ADD COLUMN {name} {decl}")
 
     # ---- connection -------------------------------------------------------
     @property
@@ -299,12 +310,11 @@ class Store:
         cols = ", ".join(f"{k}=?" for k in fields)
         self.x(f"UPDATE books SET {cols} WHERE id=?", *fields.values(), book_id)
 
-    def delete_book(self, book_id: int, remove_files: bool = True) -> None:
-        d = self.book_dir(book_id)
-        self.x("DELETE FROM books WHERE id=?", book_id)
-        self.x("DELETE FROM jobs WHERE book_id=? AND status IN ('queued','paused','failed','cancelled','done')", book_id)
-        if remove_files and d.exists():
-            shutil.rmtree(d, ignore_errors=True)
+    def delete_book(self, book_id: int) -> int:
+        """Remove the book, everything derived from it and its files. Returns bytes freed."""
+        from .cleanup import delete_book
+
+        return delete_book(self, book_id)
 
     # ---- chapters -----------------------------------------------------------
     def chapters(self, book_id: int, selected_only: bool = False) -> list[dict[str, Any]]:

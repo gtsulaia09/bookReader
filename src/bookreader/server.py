@@ -19,9 +19,11 @@ from typing import Any
 
 from fastapi import Body, FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, JSONResponse
+from starlette.background import BackgroundTask
 from fastapi.staticfiles import StaticFiles
 from starlette.concurrency import run_in_threadpool
 
+from . import cleanup
 from .ingest import SUPPORTED, DRMProtectedError
 from .pipeline import App
 from .web.fetch import AccessRestricted
@@ -136,6 +138,7 @@ def create_app(app: App | None = None) -> FastAPI:
             c["number"] = S.chapter_number(c) if c["selected"] else None
         b["chapters"] = chs
         b["pipeline"] = core.pipeline_status(book_id)
+        b["audiobook"] = b["pipeline"]["m4b"]
         b["progress"] = S.q1("SELECT * FROM reading_progress WHERE book_id=?", book_id)
         return b
 
@@ -147,10 +150,58 @@ def create_app(app: App | None = None) -> FastAPI:
         return {"ok": True}
 
     @api.delete("/api/books/{book_id}")
-    def delete_book(book_id: int, remove_files: bool = True):
-        core.queue.cancel_book(book_id)
-        S.delete_book(book_id, remove_files)
-        return {"ok": True}
+    async def delete_book(book_id: int, youtube: bool = False):
+        """Delete the book from this Mac. With ``youtube=true`` its uploaded videos and playlist are deleted too."""
+        need(S.book(book_id))
+        await run_in_threadpool(core.stop_jobs, book_id)
+        removed = await run_in_threadpool(yt.Uploader(S).delete_book_uploads, book_id) if youtube else 0
+        freed = await run_in_threadpool(S.delete_book, book_id)
+        return {"ok": True, "freed_bytes": freed, "youtube_deleted": removed}
+
+    @api.get("/api/books/{book_id}/files")
+    def book_files(book_id: int):
+        need(S.book(book_id))
+        return cleanup.book_inventory(S, book_id)
+
+    @api.post("/api/books/{book_id}/cleanup")
+    async def book_cleanup(book_id: int, body: dict = Body(...)):
+        """Remove chosen kinds of data: items ⊂ translation, history, analysis, audio, video, m4b, work, reading;
+        optional chapter_ids limits it to those chapters; youtube=true also deletes their uploaded videos."""
+        need(S.book(book_id))
+        items = [str(i) for i in body.get("items", [])]
+        chapter_ids = [int(i) for i in body["chapter_ids"]] if body.get("chapter_ids") is not None else None
+        await run_in_threadpool(core.stop_jobs, book_id, chapter_ids)
+        removed = 0
+        if body.get("youtube"):
+            removed = await run_in_threadpool(yt.Uploader(S).delete_book_uploads, book_id, chapter_ids)
+        result = await run_in_threadpool(cleanup.clear_book_items, S, book_id, items, chapter_ids)
+        result["youtube_deleted"] = removed
+        return result
+
+    @api.get("/api/books/{book_id}/audiobook")
+    def audiobook(book_id: int):
+        need(S.book(book_id))
+        return cleanup.audiobook_status(S, book_id)
+
+    @api.get("/api/books/{book_id}/download/audio.zip")
+    def download_audio_zip(book_id: int):
+        """All chapter audio files (and the M4B, if current) in one ZIP, named for the book."""
+        import zipfile
+
+        from .audio.narrate import safe_filename
+
+        b = need(S.book(book_id))
+        files = [Path(c["audio_path"]) for c in S.chapters(book_id, selected_only=True)
+                 if c["audio_status"] == "done" and c["audio_path"] and Path(c["audio_path"]).exists()]
+        if not files:
+            raise HTTPException(404, "No chapter audio yet")
+        name = safe_filename(b["title_ru"] or b["title"], 80)
+        tmp = core.paths.cache / f"download-{book_id}-{int(time.time() * 1000)}.zip"
+        with zipfile.ZipFile(tmp, "w", compression=zipfile.ZIP_STORED) as z:  # MP3/M4A are already compressed
+            for f in files:
+                z.write(f, f"{name}/{f.name}")
+        return FileResponse(tmp, filename=f"{name}.zip", media_type="application/zip",
+                            background=BackgroundTask(tmp.unlink, missing_ok=True))
 
     @api.get("/api/books/{book_id}/cover")
     def cover(book_id: int):
@@ -201,7 +252,8 @@ def create_app(app: App | None = None) -> FastAPI:
     def reveal(book_id: int):
         import subprocess
 
-        subprocess.run(["open", str(S.book_dir(book_id))], check=False)
+        dirs = cleanup.book_dirs(S, book_id) or [S.book_dir(book_id)]
+        subprocess.run(["open", str(dirs[0])], check=False)
         return {"ok": True}
 
     # ------------------------------------------------------------------ glossary / pronunciation
@@ -264,6 +316,16 @@ def create_app(app: App | None = None) -> FastAPI:
             fields["review_status"] = values["review_status"]
         S.update_chapter(chapter_id, **fields)
         return {"ok": True}
+
+    @api.delete("/api/chapters/{chapter_id}")
+    async def delete_chapter(chapter_id: int, youtube: bool = False):
+        c = need(S.chapter(chapter_id))
+        await run_in_threadpool(core.stop_jobs, c["book_id"], [chapter_id])
+        removed = 0
+        if youtube and c["youtube_video_id"]:
+            removed = int(await run_in_threadpool(yt.Uploader(S).delete_video, chapter_id))
+        freed = await run_in_threadpool(cleanup.delete_chapter, S, chapter_id)
+        return {"ok": True, "freed_bytes": freed, "youtube_deleted": removed}
 
     @api.post("/api/chapters/{chapter_id}/translate")
     def translate(chapter_id: int, body: dict = Body(default={})):
@@ -464,6 +526,39 @@ def create_app(app: App | None = None) -> FastAPI:
         fn(job_id)
         return {"ok": True}
 
+    @api.delete("/api/jobs/{job_id}")
+    def delete_job(job_id: int):
+        row = need(S.q1("SELECT status FROM jobs WHERE id=?", job_id))
+        if row["status"] in ("running", "cancelling", "pausing"):
+            raise HTTPException(409, "Cancel the job first; it is still running.")
+        S.x("DELETE FROM jobs WHERE id=?", job_id)
+        return {"ok": True}
+
+    @api.get("/api/storage")
+    async def storage():
+        out = await run_in_threadpool(cleanup.storage_overview, S)
+        try:
+            models = await run_in_threadpool(core.llm.models)
+        except Exception:  # noqa: BLE001 - Ollama not running
+            models = []
+        s = S.settings()
+        out["models"] = [{"name": m["name"], "bytes": m.get("size", 0),
+                          "in_use": m["name"] in (s.translation_model, s.analysis_model)} for m in models]
+        return out
+
+    @api.post("/api/storage/clear")
+    async def storage_clear(body: dict = Body(...)):
+        return await run_in_threadpool(cleanup.clear_storage, S, [str(i) for i in body.get("items", [])])
+
+    @api.delete("/api/models")
+    async def delete_model(name: str):
+        running = S.q1("SELECT 1 FROM jobs WHERE status='running' AND kind IN ('translate_chapter','analyze_book')")
+        if running:
+            raise HTTPException(409, "A translation is running. Wait for it to finish or cancel it first.")
+        await run_in_threadpool(core.llm.unload, name)
+        await run_in_threadpool(core.llm.delete_model, name)
+        return {"ok": True}
+
     @api.post("/api/queue/{action}")
     def queue_action(action: str):
         if action == "pause":
@@ -512,6 +607,21 @@ def create_app(app: App | None = None) -> FastAPI:
     @api.post("/api/web-imports/{iid}/commit")
     def web_commit(iid: int, body: dict = Body(default={})):
         return {"book_id": core.commit_web_import(iid, bool(body.get("accept_warnings")), bool(body.get("rights_confirmed")))}
+
+    @api.delete("/api/web-imports/{iid}")
+    def web_delete(iid: int):
+        """Discard an import draft. A running analysis or extraction is cancelled first."""
+        sel = ("FROM jobs WHERE kind IN ('web_analyze','web_extract') AND json_extract(payload,'$.import_id')=?")
+        for j in S.q(f"SELECT id {sel} AND status IN ('queued','running','paused','waiting')", iid):
+            core.queue.cancel(j["id"])
+        deadline = time.time() + 30
+        while S.q1(f"SELECT 1 {sel} AND status IN ('running','cancelling')", iid):
+            if time.time() > deadline:
+                raise HTTPException(409, "The import is still stopping. Try again in a moment.")
+            time.sleep(0.25)
+        S.x(f"DELETE {sel}", iid)
+        S.x("DELETE FROM web_imports WHERE id=? AND book_id IS NULL", iid)
+        return {"ok": True}
 
     @api.post("/api/web/login")
     def web_login(body: dict = Body(...)):
@@ -562,6 +672,11 @@ def create_app(app: App | None = None) -> FastAPI:
         info["thread"] = threading.Thread(target=run, daemon=True)
         info["thread"].start()
         state["yt_connect"] = info
+        return {"ok": True}
+
+    @api.delete("/api/youtube/client-secret")
+    def yt_secret_delete():
+        yt.remove_client_secret(S)
         return {"ok": True}
 
     @api.post("/api/youtube/disconnect")
