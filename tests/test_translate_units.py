@@ -91,3 +91,11 @@ def test_invented_words_are_flagged():
     assert "spelling:окрыпляла" in flags
     assert not [f for f in check_paragraph("The old tower creaked like a ship in the storm.",
                                             "Старая башня заскрипела, точно корабль в шторм.") if f.startswith("spelling")]
+
+
+def test_reasoning_from_thinking_models_is_stripped():
+    from bookreader.translate.llm import strip_reasoning
+
+    assert strip_reasoning("<think>Переведу аккуратно…</think>\n<<1>>\nТекст.") == "<<1>>\nТекст."
+    assert strip_reasoning("<think>never finished") == ""
+    assert strip_reasoning("Обычный ответ.") == "Обычный ответ."

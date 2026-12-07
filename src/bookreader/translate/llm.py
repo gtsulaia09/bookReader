@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 import time
 from typing import Any, Protocol
 
@@ -72,7 +73,7 @@ class OllamaBackend:
                     raise RuntimeError(f"Model '{model}' is not installed. Run: ollama pull {model}")
                 r.raise_for_status()
                 data = r.json()
-                return data.get("message", {}).get("content", "")
+                return strip_reasoning(data.get("message", {}).get("content", ""))
             except (httpx.ConnectError, httpx.ReadTimeout, httpx.RemoteProtocolError) as e:
                 if attempt == 2:
                     raise TransientError(f"Ollama request failed: {e}") from e
@@ -97,6 +98,17 @@ class OllamaBackend:
                 self.client.post(f"{self.url}/api/generate", json={"model": name, "keep_alive": 0}, timeout=30)
             except httpx.HTTPError:
                 pass
+
+
+_THINK = re.compile(r"<think>.*?</think>\s*", re.S | re.I)
+
+
+def strip_reasoning(text: str) -> str:
+    """Remove inline reasoning from "thinking" models (Qwen3-style <think>…</think>) so it never reaches a book."""
+    text = _THINK.sub("", text)
+    if re.match(r"\s*<think>", text, re.I):  # reasoning cut off before it closed: no answer in it
+        return ""
+    return text.replace("</think>", "").strip()
 
 
 def parse_json_loose(raw: str) -> Any:
