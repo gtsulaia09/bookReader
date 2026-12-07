@@ -12,6 +12,7 @@ import tempfile
 from pathlib import Path
 
 from ...document import ChapterDoc
+from ...document import strip_distribution_boilerplate
 from ...ingest.epub import import_epub
 from ..discovery import ChapterRef
 from .base import BookPlan, WebContext, WebsiteAdapter
@@ -36,7 +37,7 @@ class GutenbergAdapter(WebsiteAdapter):
         with tempfile.TemporaryDirectory() as td:
             p = Path(td) / f"pg{book_id}.epub"
             p.write_bytes(res.body)
-            doc = import_epub(p)
+            doc = strip_distribution_boilerplate(import_epub(p))
         for i, c in enumerate(doc.chapters):
             c.source_ref = f"{epub_url}#{i + 1}"
             c.extraction_method = "gutenberg-epub"

@@ -7,6 +7,7 @@ the web server can read while the worker writes.
 from __future__ import annotations
 
 import json
+import re
 import shutil
 import sqlite3
 import threading
@@ -250,6 +251,8 @@ class Store:
             book_id = int(cur.lastrowid)
             for i, ch in enumerate(doc.chapters):
                 sel = 1 if chapter_selection is None else int(chapter_selection[i])
+                if chapter_selection is None and _is_title_page(ch, doc):
+                    sel = 0  # a near-empty page that only repeats the book's title
                 if chapter_selection is None and ch.kind == "front":
                     sel = 0
                 ccur = c.execute(
@@ -395,3 +398,9 @@ def _pacific_day() -> str:
     from zoneinfo import ZoneInfo
 
     return datetime.now(ZoneInfo("America/Los_Angeles")).strftime("%Y-%m-%d")
+
+
+def _is_title_page(ch, doc) -> bool:
+    norm = lambda t: re.sub(r"[\W_]+", " ", (t or "").lower()).strip()
+    return ch.word_count < 120 and len(doc.chapters) > 2 and bool(norm(ch.title)) and (
+        norm(ch.title) == norm(doc.title) or norm(doc.title).startswith(norm(ch.title)) or norm(ch.title).startswith(norm(doc.title)))

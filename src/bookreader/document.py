@@ -85,7 +85,8 @@ _KIND_PATTERNS: list[tuple[ChapterKind, re.Pattern[str]]] = [
 ]
 _FRONT = re.compile(
     r"^\s*(contents|table of contents|copyright|title ?page|half ?title|dedication|acknowledg(e)?ments?|"
-    r"about the author|also by|imprint|colophon|uncopyright|index|bibliography|notes)\b",
+    r"about the author|also by|imprint|colophon|uncopyright|index|bibliography|notes|"
+    r"(the full )?project gutenberg|start of (the|this) project gutenberg|end of (the|this) project gutenberg)\b",
     re.I,
 )
 
@@ -132,3 +133,30 @@ def dedupe_blocks(blocks: list[Block]) -> tuple[list[Block], int]:
             seen_long.add(key)
         out.append(b)
     return out, removed
+
+
+_PG_START = re.compile(r"^\W*\*{3}\s*START OF (THE|THIS) PROJECT GUTENBERG", re.I)
+_PG_END = re.compile(r"^\W*\*{3}\s*END OF (THE|THIS) PROJECT GUTENBERG", re.I)
+
+
+def strip_distribution_boilerplate(doc: "BookDocument") -> "BookDocument":
+    """Honour Project Gutenberg's start/end markers: text before START and from END onwards is the
+    distributor's header and licence, not the book. Chapters after the END marker become front matter."""
+    ended = False
+    for ch in doc.chapters:
+        if ended:
+            ch.kind = "front"
+            continue
+        for i, b in enumerate(ch.blocks):
+            if _PG_START.match(b.text):
+                ch.blocks = ch.blocks[i + 1:]
+                break
+        for i, b in enumerate(ch.blocks):
+            if _PG_END.match(b.text):
+                ch.blocks = ch.blocks[:i]
+                ended = True
+                break
+        if ended and not ch.blocks:
+            ch.kind = "front"
+    doc.chapters = [c for c in doc.chapters if c.blocks or c.kind != "front"]
+    return doc

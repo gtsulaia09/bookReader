@@ -67,3 +67,35 @@ def test_txt_dehyphenates_and_joins_wrapped_lines(books):
     p = _body_chapters(doc)[1].blocks[0].text
     assert "\n" not in p
     assert p.startswith("The letter arrived on March 3rd")
+
+
+def test_licence_and_bare_title_page_are_not_narrated(tmp_path):
+    from bookreader.config import AppPaths
+    from bookreader.document import BookDocument, Block, ChapterDoc, SourceInfo, classify_title
+    from bookreader.storage import Store
+
+    assert classify_title("THE FULL PROJECT GUTENBERG™ LICENSE") == "front"
+    assert classify_title("The Happy Prince.") == "chapter"
+    story = [Block("p", "word " * 300)]
+    doc = BookDocument(title="The Happy Prince, and Other Tales", author="Oscar Wilde", chapters=[
+        ChapterDoc("The Happy Prince And Other Tales", [Block("p", "By Oscar Wilde")]),
+        ChapterDoc("The Happy Prince.", story), ChapterDoc("The Selfish Giant.", story),
+        ChapterDoc("THE FULL PROJECT GUTENBERG™ LICENSE", story, kind="front")], source=SourceInfo(kind="epub", uri="test.epub"))
+    store = Store(AppPaths(tmp_path))
+    bid = store.create_book(doc)
+    assert [c["title"] for c in store.chapters(bid, selected_only=True)] == ["The Happy Prince.", "The Selfish Giant."]
+
+
+def test_gutenberg_end_marker_cuts_licence_from_last_chapter():
+    from bookreader.document import BookDocument, Block, ChapterDoc, SourceInfo, strip_distribution_boilerplate
+
+    doc = BookDocument(title="T", author="A", source=SourceInfo(kind="epub", uri="t.epub"), chapters=[
+        ChapterDoc("Front", [Block("p", "*** START OF THE PROJECT GUTENBERG EBOOK T ***"), Block("p", "Story begins.")]),
+        ChapterDoc("Last", [Block("p", "The end of the story."),
+                            Block("p", "*** END OF THE PROJECT GUTENBERG EBOOK T ***"),
+                            Block("p", "Updated editions will replace the previous one.")]),
+        ChapterDoc("Licence", [Block("p", "START: FULL LICENSE")])])
+    strip_distribution_boilerplate(doc)
+    assert [b.text for b in doc.chapters[0].blocks] == ["Story begins."]
+    assert [b.text for b in doc.chapters[1].blocks] == ["The end of the story."]
+    assert doc.chapters[2].kind == "front"

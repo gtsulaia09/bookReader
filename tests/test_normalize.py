@@ -44,3 +44,9 @@ def test_long_sentences_split_at_punctuation():
     parts = split_sentences_ru(long, max_chars=200)
     assert len(parts) > 1 and all(len(p) <= 200 for p in parts)
     assert " ".join(parts).replace(" ,", ",") == long
+
+
+def test_honorific_abbreviations_are_read_in_full():
+    out = N("Карточка с именем г-н Джеймс Юнг; г-жа Юнг жила в г. Нью-Йорке.")
+    assert "господин Джеймс" in out and "госпожа Юнг" in out and "город Нью-Йорке" in out
+    assert "город" not in N("Это было в 1887 г. Лондон спал.")
