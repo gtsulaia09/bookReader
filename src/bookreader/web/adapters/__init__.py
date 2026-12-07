@@ -6,11 +6,12 @@ Nothing else in the application needs to change.
 
 from __future__ import annotations
 
+from .archive_org import ArchiveOrgAdapter
 from .base import BookPlan, WebContext, WebsiteAdapter
 from .generic import GenericAdapter
 from .gutenberg import GutenbergAdapter
 
-ADAPTERS: list[WebsiteAdapter] = [GutenbergAdapter(), GenericAdapter()]
+ADAPTERS: list[WebsiteAdapter] = [GutenbergAdapter(), ArchiveOrgAdapter(), GenericAdapter()]
 
 
 def adapter_for(url: str, name: str | None = None) -> WebsiteAdapter:
